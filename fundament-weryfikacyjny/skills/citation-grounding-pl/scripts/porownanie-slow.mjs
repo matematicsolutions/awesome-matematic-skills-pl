@@ -13,6 +13,9 @@
 //  - opuszczenie w cytacie ("(...)", "[...]", "...") musi miescic sie w jednym miejscu zrodla, a wyciety
 //    tekst ZAWSZE wraca w wyniku. Czyste jest tylko opuszczenie zwyklych slow: liczba, spojnik,
 //    przeczenie, wyjatek, slowo kierunku albo slowo z przedrostkiem nie-/bez- w wycieciu to odmowa;
+//  - opuszczenie BEZ znaku to roznica nazwana dokladnie opuszczonymi slowami (`rodzaj: "opuszczenie"`), takze
+//    zaraz za pierwszym i tuz przed ostatnim slowem cytatu; `twarda` jest wtedy true (liczba, przeczenie, spojnik)
+//    albo null - czy brak zwyklych slow zmienia sens, porownanie slow nie rozstrzyga, wiec nie mowi "nie";
 //  - odnosnik redakcyjny tekstu jednolitego przyklejony do slowa ("zdrowia.4)") jest znakowany, nie
 //    wycinany: brak odnosnika w cytacie nie szkodzi, INNY numer odnosnika w cytacie jest roznica.
 //
@@ -27,6 +30,7 @@
 export const MIN_SLOW = 3; // krotszy cytat zostaje przy dopasowaniu znakowym (za malo slow na glosowanie)
 export const MIN_SEGMENT = 3; // segment cytatu z opuszczeniem: mniej slow = przypadkowe trafienie
 export const MAKS_ODSTEP = 40; // tyle slow wolno opuscic miedzy segmentami; dalej to dwa rozne miejsca
+export const MAKS_BEZ_ZNAKU = 10; // tyle slow opuszczonych BEZ znaku szukamy miedzy slowami cytatu, w jednym zdaniu
 const MAKS_KANDYDATOW = 8;
 
 const ZNAKI = new Set([".", ";", ":"]);
@@ -149,11 +153,22 @@ function wyrownaj(q, okno) {
     }
   }
   kroki.reverse();
+  return { ...opisz(kroki), poczatek: j, koniec };
+}
+
+// Kroki wyrownania (null = slowa rowne) na roznice pogrupowane w ciagle miejsca. `osobno`: slowo rozniace sie tylko
+// polskimi znakami nie wchodzi do jednej roznicy z opuszczeniem obok (inaczej opuszczenie wyglada jak zamiana).
+function opisz(kroki, osobno = false) {
   const roznice = [], odnosniki = [];
   let biezaca = null;
   for (const k of kroki) {
     if (k && k.odnosnik) { odnosniki.push(k.odnosnik); continue; }
     if (!k) { biezaca = null; continue; }
+    if (osobno && biezaca) {
+      const znaki = k.c != null && k.z != null && bezDiakrytykow(k.c) === bezDiakrytykow(k.z);
+      if (znaki ? !biezaca.c.length : k.c == null && biezaca.c.length === biezaca.z.length &&
+        biezaca.c.every((x, nr) => bezDiakrytykow(x) === bezDiakrytykow(biezaca.z[nr]))) biezaca = null;
+    }
     if (!biezaca) { biezaca = { c: [], z: [] }; roznice.push(biezaca); }
     if (k.c != null) biezaca.c.push(k.c);
     if (k.z != null) biezaca.z.push(k.z);
@@ -168,13 +183,138 @@ function wyrownaj(q, okno) {
     // z jednym wyjatkiem - poprawny zapis tysiecy po obu stronach ("10 000" / "10000").
     const sklejenie = r.c.length > 0 && r.z.length > 0 && !slowa.some(toOdnosnik) && r.c.join("") === r.z.join("") &&
       (ciagiCyfr(r.c) === ciagiCyfr(r.z) || (zapisTysiecy(r.c) && zapisTysiecy(r.z)));
-    return { cytat: pokaz(r.c), zrodlo: pokaz(r.z), ile: Math.max(r.c.length, r.z.length),
-      twarda: slowa.some((t) => toOdnosnik(t) || twardy(t)), tylko_diakrytyki: diakrytyki, sklejenie };
+    const rodzaj = !r.c.length ? "opuszczenie" : !r.z.length ? "dopisek" : "zamiana";
+    return { cytat: pokaz(r.c), zrodlo: pokaz(r.z), ile: Math.max(r.c.length, r.z.length), rodzaj,
+      twarda: slowa.some((t) => toOdnosnik(t) || twardy(t)) || (rodzaj === "opuszczenie" ? null : false), tylko_diakrytyki: diakrytyki, sklejenie };
   });
   const realne = opis.filter((r) => !r.sklejenie).map(({ sklejenie, ...r }) => r);
   // koszt = liczba slow REALNIE roznych; sklejenia, odnosniki tylko ze zrodla i slowa rozniace sie wylacznie
   // znakami diakrytycznymi nie licza sie do progu (cytat przepisany bez polskich znakow to nadal ten cytat)
-  return { roznice: realne, koszt: realne.reduce((a, r) => a + (r.tylko_diakrytyki ? 0 : r.ile), 0), poczatek: j, koniec, odnosniki };
+  return { roznice: realne, koszt: realne.reduce((a, r) => a + (r.tylko_diakrytyki ? 0 : r.ile), 0), odnosniki };
+}
+
+// Kropka, srednik i dwukropek koncza zdanie; kropka po skrocie ("art. 5", "ust. 2") nie.
+const SKROTY = new Set(["art", "ust", "pkt", "lit", "poz", "nr", "r", "dz", "u", "str", "tj", "np", "m", "in", "zw"]);
+const konczyZdanie = (t, poprzedni) =>
+  ZNAKI.has(t) && !(t === "." && poprzedni !== undefined && SKROTY.has(poprzedni));
+
+// Drugi przebieg (24.12): jedno ciagle opuszczenie to JEDNA zmiana, niezaleznie od liczby slow, a slowo cytatu bez
+// odpowiednika kosztuje odrobine wiecej. `wyrownaj` ma wolne konce i liczy kazde slowo osobno, wiec "kto [z winy swej]
+// wyrzadzil" tlumaczyl jako "kto" zamiast "swej" (1 slowo) - taniej niz prawdziwe opuszczenie (3 slowa).
+// Opuszczenie nie przechodzi przez koniec zdania. Wynik: te same kroki, ktore rozumie `opisz`.
+const K_ZMIANA = 1000, K_SLOWO_CYTATU = 100, K_NIGDY = 1e9;
+function wyrownajZOpuszczeniami(q, okno) {
+  const n = q.length, m = okno.length;
+  const tabela = () => Array.from({ length: n + 1 }, () => new Int32Array(m + 1).fill(K_NIGDY));
+  const D = tabela(), O = tabela(); // D: poza opuszczeniem, O: w srodku opuszczenia
+  const ZM = K_ZMIANA + K_SLOWO_CYTATU;
+  const para = (i, j) => (q[i - 1] === okno[j - 1] ? 0 : bezDiakrytykow(q[i - 1]) === bezDiakrytykow(okno[j - 1]) ? 1 : ZM);
+  const min = (i, j) => Math.min(D[i][j], O[i][j]);
+  D[0].fill(0);
+  for (let i = 1; i <= n; i++) {
+    D[i][0] = i * ZM;
+    for (let j = 1; j <= m; j++) {
+      const odn = toOdnosnik(okno[j - 1]);
+      D[i][j] = Math.min(min(i - 1, j - 1) + para(i, j), min(i - 1, j) + ZM, odn ? D[i][j - 1] : min(i, j - 1) + ZM);
+      if (odn) O[i][j] = O[i][j - 1];
+      else if (!konczyZdanie(okno[j - 1], okno[j - 2])) O[i][j] = Math.min(D[i][j - 1] + K_ZMIANA, O[i][j - 1]) + 1;
+    }
+  }
+  let koniec = 0;
+  for (let j = 1; j <= m; j++) if (D[n][j] <= D[n][koniec]) koniec = j; // remis: dalszy koniec, jak w `wyrownaj`
+  while (koniec > 0 && toOdnosnik(okno[koniec - 1]) && D[n][koniec] === D[n][koniec - 1]) koniec--;
+  const kroki = [];
+  let i = n, j = koniec, wO = false;
+  while (i > 0) {
+    if (!wO && O[i][j] < D[i][j]) wO = true;
+    const odn = j > 0 && toOdnosnik(okno[j - 1]);
+    if (wO) {
+      kroki.push(odn ? { odnosnik: okno[j - 1].slice(1) } : { c: null, z: okno[j - 1] });
+      if (!odn && O[i][j] === D[i][j - 1] + K_ZMIANA + 1) wO = false;
+      j--;
+      continue;
+    }
+    if (j > 0 && D[i][j] === min(i - 1, j - 1) + para(i, j)) {
+      kroki.push(q[i - 1] === okno[j - 1] ? null : { c: q[i - 1], z: okno[j - 1] });
+      i--; j--;
+    } else if (D[i][j] === min(i - 1, j) + ZM) {
+      kroki.push({ c: q[i - 1], z: null });
+      i--;
+    } else {
+      kroki.push(odn ? { odnosnik: okno[j - 1].slice(1) } : { c: null, z: okno[j - 1] });
+      j--;
+    }
+  }
+  return { ...opisz(kroki.reverse(), true), poczatek: j, koniec };
+}
+
+// Drugi opis przyjmujemy tylko, gdy zamiana albo dopisek z pierwszego znika na rzecz CZYSTEGO opuszczenia, a wszystko
+// inne zostaje takie samo: nie wiecej roznic niz bylo i zadnej nowej zamiany ani dopisku. Bez tego przestawiona
+// kropka ("karnego koszty. takiego") rozpadala sie na "dopisano koszty" i "opuszczono koszty".
+const bezZnakow = (r) => r.filter((x) => !x.tylko_diakrytyki);
+const maSlowoBezPary = (r) => bezZnakow(r).some((x) => x.rodzaj !== "opuszczenie");
+function lepszyOpis(stary, nowy) {
+  const a = bezZnakow(stary), b = bezZnakow(nowy);
+  const klucze = new Set(a.map((r) => `${r.cytat}|${r.zrodlo}`));
+  const zmiany = (x) => x.filter((r) => r.rodzaj !== "opuszczenie");
+  return b.length <= a.length && zmiany(b).length < zmiany(a).length && zmiany(b).every((r) => klucze.has(`${r.cytat}|${r.zrodlo}`)) &&
+    b.every((r) => r.rodzaj !== "opuszczenie" || r.ile <= MAKS_BEZ_ZNAKU || klucze.has(`${r.cytat}|${r.zrodlo}`));
+}
+
+// Lepszy OPIS roznic dla znalezionego juz miejsca (warunek w `lepszyOpis`). Koszt, czyli prog BRAK, zostaje z pierwszego
+// przebiegu, a segment nie wchodzi w sasiednie.
+function nazwijOpuszczenia(segmenty, art, w) {
+  if (!maSlowoBezPary(w.roznice)) return w;
+  const out = { roznice: [], koszt: w.koszt, odstepy: [], zakresy: [], odnosniki: [] };
+  segmenty.forEach((q, nr) => {
+    const [a0, b0] = w.zakresy[nr];
+    const przed = nr ? out.zakresy[nr - 1][1] : 0;
+    const dalej = nr + 1 < w.zakresy.length ? w.zakresy[nr + 1][0] : art.length;
+    // Pierwszy opis tego segmentu - odtworzony na jego wlasnym zakresie (nie trzymamy podzialu roznic na segmenty).
+    let k = { ...wyrownaj(q, art.slice(a0, b0)), poczatek: a0, koniec: b0 };
+    if (maSlowoBezPary(k.roznice)) {
+      const od = Math.max(przed, a0 - MAKS_BEZ_ZNAKU - q.length), do_ = Math.min(dalej, b0 + MAKS_BEZ_ZNAKU + q.length);
+      const p = wyrownajZOpuszczeniami(q, art.slice(od, do_));
+      if (lepszyOpis(k.roznice, p.roznice))
+        k = { roznice: p.roznice, odnosniki: p.odnosniki, poczatek: od + p.poczatek, koniec: od + p.koniec };
+    }
+    out.roznice.push(...k.roznice);
+    out.odnosniki.push(...k.odnosniki);
+    if (nr) out.odstepy.push([przed, k.poczatek]);
+    out.zakresy.push([k.poczatek, k.koniec]);
+  });
+  return out;
+}
+
+// Wszystkie slowa cytatu stoja po kolei w jednym zdaniu zrodla, a brakuje JEDNEGO ciagu slow - nie dluzszego niz sam
+// cytat. Prog kosztu odrzuca takie cytaty jako BRAK ("tego tu nie ma"), co jest nieprawda: jest, tylko z dziura.
+function jednoOpuszczenie(q, art, indeks) {
+  const Q = q.map(bezDiakrytykow), n = Q.length, maks = Math.min(n, MAKS_BEZ_ZNAKU);
+  if (Q.some((t) => !indeks.has(t))) return null; // choc jednego slowa cytatu nie ma w zrodle
+  let naj = null;
+  for (const a of indeks.get(Q[0]) || []) {
+    const poz = []; // slowa zrodla od tego miejsca, bez odnosnikow redakcyjnych
+    let k = 0; // tyle slow cytatu zgadza sie po kolei od poczatku
+    for (let p = a; p < art.length && poz.length < n + maks; p++) {
+      if (toOdnosnik(art[p])) continue;
+      if (k === poz.length && k < n && bezDiakrytykow(art[p]) === Q[k]) k++;
+      poz.push(p);
+      if (poz.length === k + maks + 1 && !poz.slice(k + 1).some((x) => bezDiakrytykow(art[x]) === Q[k])) break;
+    }
+    if (k === n) continue;
+    for (let g = 1; g <= maks && n + g <= poz.length && (!naj || g < naj.g); g++) {
+      if (konczyZdanie(art[poz[k + g - 1]], art[poz[k + g - 2]])) break;
+      let r = k;
+      while (r < n && bezDiakrytykow(art[poz[g + r]]) === Q[r]) r++;
+      if (r === n) naj = { a, b: poz[n + g - 1] + 1, g };
+    }
+  }
+  if (!naj) return null;
+  const { a, b } = naj;
+  const w = wyrownajZOpuszczeniami(q, art.slice(a, b));
+  const inne = w.roznice.filter((r) => !r.tylko_diakrytyki);
+  if (inne.length !== 1 || inne[0].rodzaj !== "opuszczenie") return null;
+  return { roznice: w.roznice, koszt: 1, odstepy: [], zakresy: [[a + w.poczatek, a + w.koniec]], odnosniki: w.odnosniki };
 }
 
 function kandydaci(q, art, indeks, od) {
@@ -202,11 +342,16 @@ function kandydaci(q, art, indeks, od) {
   return out.filter((k) => k.koszt === najnizszy);
 }
 
-// Wszystkie segmenty po kolei w jednym tekscie; z kilku wystapien frazy wygrywa wiernosc, potem bliskosc.
-function dopasuj(segmenty, art) {
+// Miejsca kazdego slowa w tekscie zrodla (po formie bez znakow diakrytycznych).
+function indeksSlow(art) {
   const indeks = new Map();
   // glosowanie po formie bez znakow diakrytycznych: "sadu" ma trafic w okolice "sądu" (porownanie zostaje scisle)
   art.forEach((t, p) => { const k = bezDiakrytykow(t); if (!indeks.has(k)) indeks.set(k, []); indeks.get(k).push(p); });
+  return indeks;
+}
+
+// Wszystkie segmenty po kolei w jednym tekscie; z kilku wystapien frazy wygrywa wiernosc, potem bliskosc.
+function dopasuj(segmenty, art, indeks) {
   const pamiec = new Map();
   const dalej = (nr, od) => {
     if (nr === segmenty.length) return { roznice: [], koszt: 0, odstepy: [], zakresy: [], odnosniki: [] };
@@ -253,16 +398,20 @@ function porownajBezWtracen(normQuote, normSource) {
   if (seg.length > 1 && seg.some((s) => ileSlow(s) < MIN_SEGMENT)) return { stan: "ZA_KROTKI", powod: "segment cytatu z opuszczeniem ma mniej niz 3 slowa" };
   const zrodlo = tokeny(normSource);
   const art = zrodlo.map((x) => x.t);
-  const w = dopasuj(seg.map((s) => s.map((x) => x.t)), art);
+  const slowaSeg = seg.map((s) => s.map((x) => x.t));
   const n = seg.reduce((a, s) => a + s.length, 0);
-  if (!w || w.koszt > Math.max(2, Math.floor(n / 8))) return { stan: "BRAK" };
+  const indeks = indeksSlow(art);
+  let w = dopasuj(slowaSeg, art, indeks);
+  if (!w || w.koszt > Math.max(2, Math.floor(n / 8))) w = seg.length === 1 ? jednoOpuszczenie(slowaSeg[0], art, indeks) : null;
+  else w = nazwijOpuszczenia(slowaSeg, art, w);
+  if (!w) return { stan: "BRAK" };
   const naZnaki = ([a, b]) => ({ a: zrodlo[a].a, b: zrodlo[b - 1].b });
   const segmenty = w.zakresy.filter(([a, b]) => b > a).map(naZnaki);
   const baza = { segmenty, zakres: segmenty.length ? { a: segmenty[0].a, b: segmenty[segmenty.length - 1].b } : null,
     ...(w.odnosniki.length ? { odnosniki_pominiete: w.odnosniki } : {}) };
   if (w.roznice.length) {
     const tylkoDiakrytyki = w.roznice.every((r) => r.tylko_diakrytyki);
-    return { stan: "ROZJAZD", roznice: w.roznice, twardy: w.roznice.some((r) => r.twarda), tylko_diakrytyki: tylkoDiakrytyki, ...baza };
+    return { stan: "ROZJAZD", roznice: w.roznice, twardy: w.roznice.some((r) => r.twarda === true), tylko_diakrytyki: tylkoDiakrytyki, ...baza };
   }
   if (seg.length === 1) return { stan: "DOKLADNY", ...baza };
   const odstepy = w.odstepy.map(([a, b]) => zrodlo.slice(a, b).filter((x) => !toOdnosnik(x.t)));

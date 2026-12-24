@@ -2,6 +2,21 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/), wersjonowanie [SemVer](https://semver.org/).
 
+## [3.1.0] - 2026-12-24
+
+### Fixed
+- **Słowa pominięte przy brzegu cytatu wychodziły jako zamiana innych słów.** Cytat „Kto wyrządził
+  drugiemu szkodę" przy źródle „Kto z winy swej wyrządził drugiemu szkodę" dawał parę
+  `"kto" zamiast "swej"`. Teraz wynik wskazuje dokładnie pominięte „z winy swej". To samo
+  dotyczy końca cytatu.
+- **Krótki cytat z trzema lub więcej słowami wyciętymi ze środka wychodził jako nieobecny w źródle.**
+  Jeżeli wszystkie słowa cytatu stoją po kolei w jednym zdaniu, a brakuje jednego ciągu do
+  10 słów, wynik to `zmieniona_tresc` z tym ciągiem. Blokada zostaje, zmienia się powód.
+
+### Changed
+- Każda różnica w `roznice` ma pole `rodzaj`: `opuszczenie`, `dopisek` albo `zamiana`.
+- `twarda` przy opuszczeniu zwykłych słów to `null` (nieocenione), wcześniej `false`.
+
 ## [3.0.0] - 2026-11-18
 
 Wersja niezgodna wstecz: część cytatów, które do 2.6 wychodziły z żółtym statusem i kodem 0,

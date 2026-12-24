@@ -268,6 +268,15 @@ if (tab) {
   const nie = v("Sąd nie może, na wniosek strony lub z urzędu, zawiesić postępowanie");
   check("v3: dopisane 'nie' -> NIEZWERYFIKOWANY z para ('nie' / brak)",
     [nie.status, nie.roznice && nie.roznice[0].cytat, nie.roznice && nie.roznice[0].zrodlo].join("|"), "NIEZWERYFIKOWANY|nie|");
+  // v3.1: opuszczenie bez "(...)" zaraz za pierwszym slowem wychodzilo jako zamiana "swej" na "kto".
+  const bezWiny = v("Kto wyrządził drugiemu szkodę, obowiązany jest do jej naprawienia");
+  check("v3.1: opuszczenie bez znaku -> nazwane opuszczone slowa, waga nieoceniona (null), nie false",
+    JSON.stringify([bezWiny.status, bezWiny.roznice.map((r) => [r.rodzaj, r.cytat, r.zrodlo, r.twarda])]),
+    JSON.stringify(["NIEZWERYFIKOWANY", [["opuszczenie", "", "z winy swej", null]]]));
+  check("v3.1: ... nota mowi o pominieciu, nie o zamianie", /pominieto "z winy swej" bez znaku/.test(bezWiny.note) && !/zamiast/.test(bezWiny.note), true);
+  const srodek = v("Kto z winy swej wyrządził drugiemu do jej naprawienia w terminie 14 dni");
+  check("v3.1: trzy slowa wyciete ze srodka krotkiego cytatu -> zmieniona_tresc z tymi slowami, nie 'brak w zrodle'",
+    [srodek.powod_kod, srodek.roznice && srodek.roznice[0].zrodlo].join("|"), "zmieniona_tresc|szkodę obowiązany jest");
   check("v3: 'lub' -> 'i' -> NIEZWERYFIKOWANY", v("na wniosek strony i z urzędu, zawiesić postępowanie").status, "NIEZWERYFIKOWANY");
   check("v3: slowo zamienione na inne (nie twarde) -> NIEZWERYFIKOWANY",
     v("wyrządził innemu szkodę, obowiązany jest do jej naprawienia").powod_kod, "zmieniona_tresc");

@@ -38,7 +38,7 @@ attribution:
       Guard STRONY oparty na niezgodności nazw metodą Jaccarda (v2.1). Stop-listy własne.
 metadata:
   author: Wiesław Mazur / MateMatic
-  version: 3.0.0
+  version: 3.1.0
   companion_skills: saos-orzecznictwo, eu-sparql-search, legal-ai-audit-bundle, adversarial-legal-review-pl, deliverable-fidelity-pl, legal-request-router-pl
 ---
 
@@ -231,6 +231,11 @@ blokuje. Reguły:
 - **Każde inne słowo to zmieniona treść i blokada.** Nie ma progu „prawie pasuje". Wynik podaje
   parę: słowo z cytatu i słowo ze źródła. Pole `twarda` mówi, czy różnica dotyczy liczby,
   liczebnika, miesiąca, przeczenia albo spójnika.
+- **Słowa pominięte bez znaku luki są nazwane wprost.** Różnica ma wtedy `rodzaj: "opuszczenie"`,
+  a w `zrodlo` stoją dokładnie te słowa, których w cytacie brakuje. Gdy nie ma wśród nich liczby,
+  przeczenia ani spójnika, `twarda` ma wartość `null`: skrypt nie ocenia, czy ich brak zmienia sens
+  („Kto [z winy swej] wyrządził drugiemu szkodę"). Pokaż je człowiekowi. Pozostałe rodzaje to
+  `zamiana` i `dopisek`.
 - **Przecinki, nawiasy i cudzysłowy nie są treścią.** Kropka, średnik, dwukropek, `§`, `%`, liczby
   z przecinkiem (`2,5`) i cyfry w indeksie górnym są porównywane jak słowa.
 - **Luka w cytacie jest sprawdzana, nie przepuszczana.** Segmenty muszą stać w źródle po kolei.

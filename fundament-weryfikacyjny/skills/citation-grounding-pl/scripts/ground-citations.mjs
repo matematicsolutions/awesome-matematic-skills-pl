@@ -622,7 +622,8 @@ export function verify(item) {
     // v3: zmieniona tresc i istotne opuszczenie to twarda odmowa z NAZWANA roznica - nie "drobne roznice".
     if (frag && frag.dopasowanie === "zmieniona_tresc") {
       out.status = "NIEZWERYFIKOWANY"; out.powod_kod = "zmieniona_tresc"; out.roznice = frag.roznice;
-      const pary = frag.roznice.map((r) => `"${r.cytat || "(brak)"}" zamiast "${r.zrodlo || "(brak)"}"`).join("; ");
+      const pary = frag.roznice.map((r) => r.rodzaj === "opuszczenie" ? `pominieto "${r.zrodlo}" bez znaku (...)`
+        : `"${r.cytat}" zamiast "${r.zrodlo || "(brak)"}"`).join("; ");
       out.note = `cytat rozni sie od zrodla co do slowa: ${pary}` + (frag.twardy ? " - roznica dotyczy liczby, przeczenia albo spojnika (BLOKADA)" : " (BLOKADA)");
       if (frag.zakres) out.fragment_zrodla = fragmentZrodla(oryginal, frag.zakres);
       return out;
